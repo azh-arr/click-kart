@@ -55,12 +55,13 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     if (!isProd) {
       const { createServer: createViteServer } = await import('vite');
-      const hmrDisabled = process.env.DISABLE_HMR === 'true' || !options.httpServer;
+      const hmrDisabled = process.env.DISABLE_HMR === 'true';
       const vite = await createViteServer({
         server: {
           middlewareMode: true,
-          hmr: hmrDisabled ? false : true,
-          ws: hmrDisabled ? undefined : { server: options.httpServer },
+          allowedHosts: true,
+          hmr: !hmrDisabled,
+          ws: options.httpServer ? { server: options.httpServer } : false,
         },
         appType: 'spa',
       });
