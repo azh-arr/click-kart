@@ -1,0 +1,8 @@
+{
+  "name": "ClickKart",
+  "description": "ClickKart — Shop Smart. Shop Everything. Full-stack multi-vendor e-commerce marketplace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
