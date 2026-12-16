@@ -5,6 +5,7 @@ import { CartView } from './components/CartView';
 import { CatalogView } from './components/CatalogView';
 import { CheckoutView } from './components/CheckoutView';
 import { CompareModal } from './components/CompareModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HomeView } from './components/HomeView';
@@ -49,8 +50,10 @@ function AppShell() {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppShell />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <AppShell />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

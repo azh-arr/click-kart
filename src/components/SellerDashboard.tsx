@@ -47,7 +47,11 @@ export function SellerDashboard() {
   const { user, openAuthModal, categories, brands, showToast } = useApp();
   const [data, setData] = useState<SellerOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'inventory' | 'orders' | 'add' | 'notifications'>('inventory');
+
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const safeBrands = Array.isArray(brands) ? brands : [];
 
   // Add Product Form
   const [form, setForm] = useState({
@@ -69,11 +73,23 @@ export function SellerDashboard() {
 
   const loadSellerData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await apiFetch<SellerOverviewData>('/api/seller/overview');
-      setData(res);
+      if (!res || !res.seller || !res.metrics) {
+        throw new Error('Seller dashboard data was incomplete.');
+      }
+      setData({
+        ...res,
+        products: Array.isArray(res.products) ? res.products : [],
+        orderItems: Array.isArray(res.orderItems) ? res.orderItems : [],
+        notifications: Array.isArray(res.notifications) ? res.notifications : [],
+      });
     } catch (err: any) {
-      showToast(err.message, 'error');
+      const msg = err?.message || 'Unable to load seller portal data.';
+      setData(null);
+      setLoadError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -188,11 +204,28 @@ export function SellerDashboard() {
     }
   };
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-4">
         <div className="h-24 rounded-2xl bg-slate-200 animate-pulse" />
         <div className="h-72 rounded-2xl bg-slate-200 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (loadError || !data) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+        <Store className="w-12 h-12 text-teal-700 mx-auto" />
+        <h1 className="font-display font-bold text-2xl text-slate-900">Seller Portal Unavailable</h1>
+        <p className="text-sm text-slate-600">{loadError || 'Unable to load store metrics and inventory right now.'}</p>
+        <button
+          type="button"
+          onClick={loadSellerData}
+          className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer"
+        >
+          Retry Loading
+        </button>
       </div>
     );
   }
@@ -289,7 +322,7 @@ export function SellerDashboard() {
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-8 rounded bg-slate-100 overflow-hidden shrink-0">
-                          <ProductVisual src={p.images[0]} alt={p.name} />
+                          <ProductVisual src={p.images?.[0] || ''} alt={p.name} />
                         </div>
                         <div>
                           <div className="font-semibold text-slate-900 max-w-xs truncate">{p.name}</div>
@@ -410,16 +443,16 @@ export function SellerDashboard() {
               <select
                 value={form.categoryId}
                 onChange={(e) => {
-                  const c = categories.find((cat) => cat.id === e.target.value);
+                  const c = safeCategories.find((cat) => cat.id === e.target.value);
                   setForm((f) => ({
                     ...f,
                     categoryId: e.target.value,
-                    subcategory: c?.subcategories[0] || 'General',
+                    subcategory: c?.subcategories?.[0] || 'General',
                   }));
                 }}
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm"
               >
-                {categories.map((c) => (
+                {safeCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -434,7 +467,7 @@ export function SellerDashboard() {
                 onChange={(e) => setForm((f) => ({ ...f, brandId: e.target.value }))}
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm"
               >
-                {brands.map((b) => (
+                {safeBrands.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
                   </option>

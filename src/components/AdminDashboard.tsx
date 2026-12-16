@@ -39,6 +39,7 @@ export function AdminDashboard() {
   const { user, openAuthModal, refreshMeta, showToast } = useApp();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<AdminTab>('analytics');
 
   const [newProd, setNewProd] = useState({
@@ -57,11 +58,30 @@ export function AdminDashboard() {
 
   const loadAdmin = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await apiFetch<AdminOverview>('/api/admin/overview');
-      setData(res);
+      if (!res || !res.kpis) {
+        throw new Error('Admin overview data was incomplete.');
+      }
+      setData({
+        ...res,
+        categorySales: Array.isArray(res.categorySales) ? res.categorySales : [],
+        orders: Array.isArray(res.orders) ? res.orders : [],
+        products: Array.isArray(res.products) ? res.products : [],
+        customers: Array.isArray(res.customers) ? res.customers : [],
+        sellers: Array.isArray(res.sellers) ? res.sellers : [],
+        categories: Array.isArray(res.categories) ? res.categories : [],
+        brands: Array.isArray(res.brands) ? res.brands : [],
+        coupons: Array.isArray(res.coupons) ? res.coupons : [],
+        banners: Array.isArray(res.banners) ? res.banners : [],
+        reviews: Array.isArray(res.reviews) ? res.reviews : [],
+      });
     } catch (err: any) {
-      showToast(err.message, 'error');
+      const msg = err?.message || 'Unable to load admin console data.';
+      setData(null);
+      setLoadError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -93,11 +113,28 @@ export function AdminDashboard() {
     );
   }
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-4">
         <div className="h-24 rounded-2xl bg-slate-200 animate-pulse" />
         <div className="h-80 rounded-2xl bg-slate-200 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (loadError || !data) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+        <ShieldCheck className="w-12 h-12 text-teal-700 mx-auto" />
+        <h1 className="font-display font-bold text-2xl text-slate-900">Admin Console Unavailable</h1>
+        <p className="text-sm text-slate-600">{loadError || 'Unable to load marketplace administration data.'}</p>
+        <button
+          type="button"
+          onClick={loadAdmin}
+          className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer"
+        >
+          Retry Loading
+        </button>
       </div>
     );
   }
@@ -487,7 +524,7 @@ export function AdminDashboard() {
               {data.categories.map((c) => (
                 <div key={c.id} className="py-2.5 flex justify-between items-center">
                   <span className="font-semibold text-slate-900">{c.name}</span>
-                  <span className="text-slate-500">{c.subcategories.length} subcategories</span>
+                  <span className="text-slate-500">{(c.subcategories || []).length} subcategories</span>
                 </div>
               ))}
             </div>

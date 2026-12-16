@@ -19,14 +19,19 @@ export function OrdersView() {
   const { user, openAuthModal, navigate, showToast } = useApp();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
 
   const loadOrders = async () => {
     if (!user) return;
     setLoading(true);
+    setFetchError(null);
     try {
       const res = await apiFetch<{ orders: Order[] }>('/api/orders');
-      setOrders(res.orders);
+      setOrders(Array.isArray(res?.orders) ? res.orders : []);
+    } catch (err: any) {
+      setOrders([]);
+      setFetchError(err?.message || 'Unable to load orders right now.');
     } finally {
       setLoading(false);
     }
@@ -99,6 +104,18 @@ export function OrdersView() {
             <div key={i} className="h-44 rounded-2xl bg-slate-200 animate-pulse" />
           ))}
         </div>
+      ) : fetchError ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
+          <h2 className="font-display font-bold text-lg text-slate-900">Unable to load orders</h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto">{fetchError}</p>
+          <button
+            type="button"
+            onClick={loadOrders}
+            className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : orders.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
           <h2 className="font-display font-bold text-lg">No orders placed yet</h2>
@@ -110,6 +127,8 @@ export function OrdersView() {
             const currentIdx = TRACKING_PIPELINE.indexOf(order.status);
             const canCancel = ['Order Placed', 'Confirmed', 'Processing', 'Packed'].includes(order.status);
             const canReturn = order.status === 'Delivered';
+            const trackingHistory = Array.isArray(order.trackingHistory) ? order.trackingHistory : [];
+            const orderItems = Array.isArray(order.items) ? order.items : [];
 
             return (
               <article key={order.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -203,14 +222,14 @@ export function OrdersView() {
                       </div>
                     ) : (
                       <div className="p-3 rounded-lg bg-slate-100 text-xs text-slate-700">
-                        {order.trackingHistory[order.trackingHistory.length - 1]?.note || order.status}
+                        {trackingHistory[trackingHistory.length - 1]?.note || order.status}
                       </div>
                     )}
                   </div>
 
                   {/* Order Items */}
                   <div className="divide-y divide-slate-100 border-t border-slate-100 pt-2">
-                    {order.items.map((item) => (
+                    {orderItems.map((item) => (
                       <div key={item.id} className="py-3 flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-14 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
@@ -285,7 +304,7 @@ export function OrdersView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {invoiceOrder.items.map((item) => (
+                {(invoiceOrder.items || []).map((item) => (
                   <tr key={item.id}>
                     <td className="py-2.5 px-2 font-medium text-slate-900">{item.productName}</td>
                     <td className="py-2.5 px-2 text-right font-mono">{item.quantity}</td>

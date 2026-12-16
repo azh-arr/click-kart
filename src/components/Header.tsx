@@ -80,9 +80,15 @@ export function Header() {
         const res = await apiFetch<SearchSuggestions>(
           `/api/catalog/search-suggestions?q=${encodeURIComponent(searchInput)}`
         );
-        setSuggestions(res);
+        setSuggestions({
+          products: Array.isArray(res?.products) ? res.products : [],
+          categories: Array.isArray(res?.categories) ? res.categories : [],
+          brands: Array.isArray(res?.brands) ? res.brands : [],
+          popular: Array.isArray(res?.popular) ? res.popular : [],
+          history: Array.isArray(res?.history) ? res.history : [],
+        });
       } catch {
-        // ignore
+        setSuggestions(null);
       }
     }, 180);
     return () => clearTimeout(timer);
@@ -155,10 +161,10 @@ export function Header() {
 
           {searchOpen && suggestions && (
             <div className="absolute left-0 right-0 top-11 bg-white text-slate-900 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50">
-              {suggestions.products.length > 0 && (
+              {(suggestions.products || []).length > 0 && (
                 <div className="p-2 border-b border-slate-100">
                   <div className="px-2.5 py-1 text-xs font-semibold text-slate-500">Matching Products</div>
-                  {suggestions.products.map((p) => (
+                  {(suggestions.products || []).map((p) => (
                     <button
                       key={p.id}
                       onClick={() => {
@@ -184,9 +190,9 @@ export function Header() {
                 </div>
               )}
 
-              {(suggestions.categories.length > 0 || suggestions.brands.length > 0) && (
+              {((suggestions.categories || []).length > 0 || (suggestions.brands || []).length > 0) && (
                 <div className="p-2 border-b border-slate-100 flex flex-wrap gap-1.5">
-                  {suggestions.categories.map((c) => (
+                  {(suggestions.categories || []).map((c) => (
                     <button
                       key={c.id}
                       onClick={() => {
@@ -198,7 +204,7 @@ export function Header() {
                       Category: {c.name}
                     </button>
                   ))}
-                  {suggestions.brands.map((b) => (
+                  {(suggestions.brands || []).map((b) => (
                     <button
                       key={b.id}
                       onClick={() => {
@@ -214,11 +220,11 @@ export function Header() {
               )}
 
               <div className="p-3 bg-slate-50/70 space-y-2">
-                {suggestions.history.length > 0 && (
+                {(suggestions.history || []).length > 0 && (
                   <div>
                     <div className="text-xs font-medium text-slate-500 mb-1.5">Recent Searches</div>
                     <div className="flex flex-wrap gap-1.5">
-                      {suggestions.history.map((item) => (
+                      {(suggestions.history || []).map((item) => (
                         <button
                           key={item}
                           onClick={() => executeSearch(item)}
@@ -230,20 +236,22 @@ export function Header() {
                     </div>
                   </div>
                 )}
-                <div>
-                  <div className="text-xs font-medium text-slate-500 mb-1.5">Popular Searches</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {suggestions.popular.map((item) => (
-                      <button
-                        key={item}
-                        onClick={() => executeSearch(item)}
-                        className="px-2.5 py-1 text-xs bg-white border border-slate-200 hover:border-teal-400 rounded-md text-slate-700"
-                      >
-                        {item}
-                      </button>
-                    ))}
+                {(suggestions.popular || []).length > 0 && (
+                  <div>
+                    <div className="text-xs font-medium text-slate-500 mb-1.5">Popular Searches</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(suggestions.popular || []).map((item) => (
+                        <button
+                          key={item}
+                          onClick={() => executeSearch(item)}
+                          className="px-2.5 py-1 text-xs bg-white border border-slate-200 hover:border-teal-400 rounded-md text-slate-700"
+                        >
+                          {item}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -379,7 +387,7 @@ export function Header() {
                 className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white text-teal-800 hover:bg-teal-50 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
               >
                 <User className="w-4 h-4" />
-                <span className="max-w-24 truncate hidden sm:inline">{user.name.split(' ')[0]}</span>
+                <span className="max-w-24 truncate hidden sm:inline">{(user.name || 'Account').split(' ')[0]}</span>
               </button>
               {accountOpen && (
                 <div className="absolute right-0 top-12 w-56 bg-white text-slate-900 rounded-xl shadow-xl border border-slate-200 py-1.5 z-50">

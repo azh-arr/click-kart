@@ -41,6 +41,8 @@ export function ProductDetailView() {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [related, setRelated] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [activeImage, setActiveImage] = useState(0);
   const [zoomed, setZoomed] = useState(false);
@@ -59,6 +61,7 @@ export function ProductDetailView() {
     if (!selectedProductId) return;
     let active = true;
     setLoading(true);
+    setFetchError(null);
     setActiveImage(0);
     setZoomed(false);
     setQty(1);
@@ -68,15 +71,28 @@ export function ProductDetailView() {
     )
       .then((res) => {
         if (!active) return;
-        setProduct(res.product);
-        setReviews(res.reviews);
-        setRelated(res.related);
-        setSelectedColor(res.product.colors[0] || 'Standard');
-        setSelectedSize(res.product.sizes[0] || 'Standard');
-        recordRecentlyViewed(res.product);
+        const prod = res?.product;
+        if (!prod || !prod.id) {
+          setProduct(null);
+          setReviews([]);
+          setRelated([]);
+          setFetchError('Product details could not be loaded.');
+          return;
+        }
+        setProduct(prod);
+        setReviews(Array.isArray(res.reviews) ? res.reviews : []);
+        setRelated(Array.isArray(res.related) ? res.related : []);
+        setSelectedColor(Array.isArray(prod.colors) && prod.colors[0] ? prod.colors[0] : 'Standard');
+        setSelectedSize(Array.isArray(prod.sizes) && prod.sizes[0] ? prod.sizes[0] : 'Standard');
+        recordRecentlyViewed(prod);
       })
-      .catch(() => {
-        if (active) setProduct(null);
+      .catch((err: any) => {
+        if (active) {
+          setProduct(null);
+          setReviews([]);
+          setRelated([]);
+          setFetchError(err?.message || 'Unable to load product details right now.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -85,7 +101,7 @@ export function ProductDetailView() {
     return () => {
       active = false;
     };
-  }, [selectedProductId, recordRecentlyViewed]);
+  }, [selectedProductId, recordRecentlyViewed, reloadTick]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!zoomed) return;
@@ -151,16 +167,32 @@ export function ProductDetailView() {
     return (
       <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-4">
         <h1 className="font-display font-bold text-2xl">Product unavailable</h1>
-        <button
-          onClick={() => navigate('catalog', { filters: {} })}
-          className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-semibold"
-        >
-          Back to Catalog
-        </button>
+        {fetchError && <p className="text-sm text-slate-600">{fetchError}</p>}
+        <div className="flex items-center justify-center gap-3">
+          {fetchError && (
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-semibold"
+            >
+              Retry
+            </button>
+          )}
+          <button
+            onClick={() => navigate('catalog', { filters: {} })}
+            className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-semibold"
+          >
+            Back to Catalog
+          </button>
+        </div>
       </div>
     );
   }
 
+  const productImages = Array.isArray(product.images) ? product.images : [];
+  const productColors = Array.isArray(product.colors) ? product.colors : [];
+  const productSizes = Array.isArray(product.sizes) ? product.sizes : [];
+  const productSpecs = product.specs && typeof product.specs === 'object' ? product.specs : {};
   const wishlisted = isWishlisted(product.id);
   const compared = compareList.some((p) => p.id === product.id);
   const savings = Math.max(0, product.originalPrice - product.discountedPrice);
@@ -207,7 +239,7 @@ export function ProductDetailView() {
                   : undefined
               }
             >
-              <ProductVisual src={product.images[activeImage] || product.images[0]} alt={product.name} />
+              <ProductVisual src={productImages[activeImage] || productImages[0] || ''} alt={product.name} />
             </div>
             <button
               type="button"
@@ -222,7 +254,7 @@ export function ProductDetailView() {
           </div>
 
           <div className="flex items-center gap-3 overflow-x-auto pb-1">
-            {product.images.map((img, idx) => (
+            {productImages.map((img, idx) => (
               <button
                 key={idx}
                 onClick={() => setActiveImage(idx)}
@@ -286,13 +318,13 @@ export function ProductDetailView() {
 
           {/* Variations */}
           <div className="space-y-4">
-            {product.colors.length > 0 && (
+            {productColors.length > 0 && (
               <div>
                 <div className="text-xs font-semibold text-slate-700 mb-2">
                   Color / Finish: <span className="text-slate-900">{selectedColor}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {product.colors.map((c) => (
+                  {productColors.map((c) => (
                     <button
                       key={c}
                       onClick={() => setSelectedColor(c)}
@@ -309,13 +341,13 @@ export function ProductDetailView() {
               </div>
             )}
 
-            {product.sizes.length > 0 && (
+            {productSizes.length > 0 && (
               <div>
                 <div className="text-xs font-semibold text-slate-700 mb-2">
                   Variant / Size: <span className="text-slate-900">{selectedSize}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {product.sizes.map((s) => (
+                  {productSizes.map((s) => (
                     <button
                       key={s}
                       onClick={() => setSelectedSize(s)}
@@ -431,13 +463,13 @@ export function ProductDetailView() {
         <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
           <h2 className="font-display font-bold text-xl text-slate-900">Technical Specifications</h2>
           <dl className="divide-y divide-slate-100 text-sm">
-            {Object.entries(product.specs).map(([k, v]) => (
+            {Object.entries(productSpecs).map(([k, v]) => (
               <div key={k} className="py-3 flex justify-between gap-4">
                 <dt className="text-slate-500 font-medium">{k}</dt>
                 <dd className="text-slate-900 font-medium text-right">{v}</dd>
               </div>
             ))}
-            {Object.keys(product.specs).length === 0 && (
+            {Object.keys(productSpecs).length === 0 && (
               <p className="text-slate-500 text-sm py-2">Standard manufacturer specifications included in packaging.</p>
             )}
           </dl>
@@ -448,7 +480,7 @@ export function ProductDetailView() {
           <div className="flex items-center justify-between">
             <h2 className="font-display font-bold text-xl text-slate-900">Customer Reviews</h2>
             <span className="text-sm font-mono font-semibold text-slate-700">
-              {product.rating.toFixed(1)} / 5.0 ({reviews.length})
+              {(product.rating ?? 0).toFixed(1)} / 5.0 ({reviews.length})
             </span>
           </div>
 

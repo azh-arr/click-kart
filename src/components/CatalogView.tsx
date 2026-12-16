@@ -6,7 +6,7 @@ import type { Product } from '../types';
 import { ProductCard } from './ProductCard';
 
 export function CatalogView() {
-  const { categories, brands, filters, setFilters } = useApp();
+  const { categories, brands, filters, setFilters, refreshMeta } = useApp();
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -16,7 +16,10 @@ export function CatalogView() {
   const [reloadTick, setReloadTick] = useState(0);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  const selectedCategoryObj = categories.find((c) => c.id === filters.category);
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const safeBrands = Array.isArray(brands) ? brands : [];
+  const safeProducts = Array.isArray(products) ? products : [];
+  const selectedCategoryObj = safeCategories.find((c) => c.id === filters.category);
 
   useEffect(() => {
     setPage(1);
@@ -58,9 +61,9 @@ export function CatalogView() {
     apiFetch<{ products: Product[]; total: number; totalPages: number }>(`/api/catalog/products?${params.toString()}`)
       .then((res) => {
         if (!active) return;
-        setProducts(res.products);
-        setTotal(res.total);
-        setTotalPages(res.totalPages);
+        setProducts(Array.isArray(res?.products) ? res.products : []);
+        setTotal(typeof res?.total === 'number' ? res.total : 0);
+        setTotalPages(typeof res?.totalPages === 'number' && res.totalPages > 0 ? res.totalPages : 1);
       })
       .catch(() => {
         if (!active) return;
@@ -102,7 +105,7 @@ export function CatalogView() {
           className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
         >
           <option value="all">All 13 Categories</option>
-          {categories.map((c) => (
+          {safeCategories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
@@ -116,7 +119,7 @@ export function CatalogView() {
             className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 mt-2"
           >
             <option value="all">All Subcategories</option>
-            {selectedCategoryObj.subcategories.map((sub) => (
+            {(selectedCategoryObj.subcategories || []).map((sub) => (
               <option key={sub} value={sub}>
                 {sub}
               </option>
@@ -134,7 +137,7 @@ export function CatalogView() {
           className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
         >
           <option value="all">All Verified Brands</option>
-          {brands.map((b) => (
+          {safeBrands.map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}
             </option>
@@ -318,17 +321,20 @@ export function CatalogView() {
             <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-4">
               <h2 className="font-display font-bold text-lg text-slate-900">Unable to load products</h2>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
-                You appear to be offline and this product query is not cached yet. Reconnect and try again.
+                The ClickKart catalog service is currently unavailable or you are offline. Check your connection and try again.
               </p>
               <button
                 type="button"
-                onClick={() => setReloadTick((t) => t + 1)}
+                onClick={() => {
+                  if (safeCategories.length === 0) refreshMeta();
+                  setReloadTick((t) => t + 1);
+                }}
                 className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
               >
                 Retry
               </button>
             </div>
-          ) : products.length === 0 ? (
+          ) : safeProducts.length === 0 ? (
             <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-4">
               <h2 className="font-display font-bold text-lg text-slate-900">No matching products found</h2>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
@@ -355,7 +361,7 @@ export function CatalogView() {
           ) : (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-                {products.map((p) => (
+                {safeProducts.map((p) => (
                   <ProductCard key={p.id} product={p} />
                 ))}
               </div>

@@ -89,6 +89,8 @@ interface AppContextValue {
   brands: Brand[];
   banners: Banner[];
   coupons: Coupon[];
+  metaLoading: boolean;
+  metaError: string | null;
   refreshMeta: () => Promise<void>;
   cart: CartItem[];
   cartCount: number;
@@ -134,6 +136,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [metaLoading, setMetaLoading] = useState(true);
+  const [metaError, setMetaError] = useState<string | null>(null);
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
@@ -161,18 +165,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshMeta = useCallback(async () => {
+    setMetaLoading(true);
+    setMetaError(null);
     try {
       const [meta, status] = await Promise.all([
         apiFetch<{ categories: Category[]; brands: Brand[]; banners: Banner[]; coupons: Coupon[] }>('/api/catalog/meta'),
         apiFetch<AuthStatusMeta>('/api/auth/status'),
       ]);
-      setCategories(meta.categories);
-      setBrands(meta.brands);
-      setBanners(meta.banners);
-      setCoupons(meta.coupons);
-      setAuthMeta(status);
-    } catch (err) {
+      setCategories(Array.isArray(meta?.categories) ? meta.categories : []);
+      setBrands(Array.isArray(meta?.brands) ? meta.brands : []);
+      setBanners(Array.isArray(meta?.banners) ? meta.banners : []);
+      setCoupons(Array.isArray(meta?.coupons) ? meta.coupons : []);
+      setAuthMeta(status && typeof status === 'object' ? status : null);
+    } catch (err: any) {
       console.error('Failed loading marketplace metadata:', err);
+      setMetaError(err?.message || 'Unable to connect to marketplace service.');
+    } finally {
+      setMetaLoading(false);
     }
   }, []);
 
@@ -184,7 +193,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     try {
       const res = await apiFetch<{ items: CartItem[] }>('/api/cart');
-      setCart(res.items);
+      setCart(Array.isArray(res?.items) ? res.items : []);
     } catch {
       // ignore if signed out
     }
@@ -194,7 +203,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     try {
       const res = await apiFetch<{ items: WishlistItem[] }>('/api/wishlist');
-      setWishlist(res.items);
+      setWishlist(Array.isArray(res?.items) ? res.items : []);
     } catch {
       // ignore
     }
@@ -204,7 +213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     try {
       const res = await apiFetch<{ addresses: Address[] }>('/api/auth/addresses');
-      setAddresses(res.addresses);
+      setAddresses(Array.isArray(res?.addresses) ? res.addresses : []);
     } catch {
       // ignore
     }
@@ -214,7 +223,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     try {
       const res = await apiFetch<{ notifications: AppNotification[] }>('/api/auth/notifications');
-      setNotifications(res.notifications);
+      setNotifications(Array.isArray(res?.notifications) ? res.notifications : []);
     } catch {
       // ignore
     }
@@ -223,7 +232,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshUser = useCallback(async () => {
     try {
       const res = await apiFetch<{ user: UserProfile }>('/api/auth/me');
-      setUser(res.user);
+      if (res?.user) setUser(res.user);
     } catch {
       // ignore
     }
@@ -259,11 +268,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         apiFetch<{ notifications: AppNotification[] }>('/api/auth/notifications').catch(() => ({ notifications: [] })),
         apiFetch<AuthStatusMeta>('/api/auth/status').catch(() => null),
       ]);
-      setCart(cartRes.items);
-      setWishlist(wishRes.items);
-      setAddresses(addrRes.addresses);
-      setNotifications(notifRes.notifications);
-      if (statusRes) setAuthMeta(statusRes);
+      setCart(Array.isArray(cartRes?.items) ? cartRes.items : []);
+      setWishlist(Array.isArray(wishRes?.items) ? wishRes.items : []);
+      setAddresses(Array.isArray(addrRes?.addresses) ? addrRes.addresses : []);
+      setNotifications(Array.isArray(notifRes?.notifications) ? notifRes.notifications : []);
+      if (statusRes && typeof statusRes === 'object') setAuthMeta(statusRes);
       showToast(`Signed in as ${loggedUser.name}`, 'success');
     },
     [cart, showToast]
@@ -302,8 +311,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addToCart = useCallback(
     async (product: Product, qty = 1, color?: string, size?: string) => {
-      const selectedColor = color || product.colors[0] || 'Standard';
-      const selectedSize = size || product.sizes[0] || 'Standard';
+      const selectedColor = color || product.colors?.[0] || 'Standard';
+      const selectedSize = size || product.sizes?.[0] || 'Standard';
       if (product.stock < qty) {
         showToast('Insufficient stock available', 'error');
         return;
@@ -459,7 +468,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
-  const cartSubtotal = cart.reduce((sum, i) => sum + i.product.discountedPrice * i.quantity, 0);
+  const cartSubtotal = cart.reduce((sum, i) => sum + (i.product?.discountedPrice ?? 0) * i.quantity, 0);
   const unreadNotifications = notifications.filter((n) => !n.isRead).length;
 
   return (
@@ -483,6 +492,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         brands,
         banners,
         coupons,
+        metaLoading,
+        metaError,
         refreshMeta,
         cart,
         cartCount,

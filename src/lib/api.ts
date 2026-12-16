@@ -13,7 +13,10 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  if (inMemoryToken) {
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+  if (inMemoryToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
@@ -22,10 +25,45 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
     headers,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text();
+
+  if (contentType.includes('text/html')) {
+    throw new Error(
+      res.ok
+        ? 'Marketplace service is currently unavailable. Please try again once the backend is connected.'
+        : `Request failed (${res.status})`
+    );
+  }
+
+  let data: any = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      if (!res.ok) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+      throw new Error(
+        'Marketplace service returned an invalid non-JSON response. Please try again later.'
+      );
+    }
+  }
+
   if (!res.ok) {
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
+
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  if (data === null || (contentType && !contentType.includes('json') && typeof data !== 'object')) {
+    throw new Error(
+      'Marketplace service is currently unavailable (unexpected response format). Please try again later.'
+    );
+  }
+
   return data as T;
 }
 

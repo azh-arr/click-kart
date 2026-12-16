@@ -110,16 +110,13 @@ export function AuthModal() {
     if (!pendingVerifyToken) return;
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/verify-email', {
+      const data = await apiFetch<{ user: UserProfile }>('/api/auth/verify-email', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           Authorization: `Bearer ${pendingVerifyToken.token}`,
         },
         body: JSON.stringify({ code: verifyCode }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Verification failed');
       await loginSuccess(pendingVerifyToken.token, data.user);
     } catch (err: any) {
       showToast(err.message, 'error');

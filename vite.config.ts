@@ -69,7 +69,7 @@ export default defineConfig(() => {
                 /^\/api\/catalog\/(meta|products|search-suggestions)/.test(url.pathname),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'clickkart-catalog-api',
+                cacheName: 'clickkart-catalog-api-v2',
                 networkTimeoutSeconds: 4,
                 expiration: {
                   maxEntries: 80,
@@ -78,6 +78,20 @@ export default defineConfig(() => {
                 cacheableResponse: {
                   statuses: [200],
                 },
+                plugins: [
+                  {
+                    cacheWillUpdate: async ({response}) => {
+                      if (!response || response.status !== 200) return null;
+                      const ct = (response.headers.get('content-type') || '').toLowerCase();
+                      return ct.includes('json') ? response : null;
+                    },
+                    cachedResponseWillBeUsed: async ({cachedResponse}) => {
+                      if (!cachedResponse) return null;
+                      const ct = (cachedResponse.headers.get('content-type') || '').toLowerCase();
+                      return ct.includes('json') ? cachedResponse : null;
+                    },
+                  },
+                ],
               },
             },
             // Local storefront & product imagery copied into dist/src/assets/images

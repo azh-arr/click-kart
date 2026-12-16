@@ -41,7 +41,7 @@ export function ProductCard({ product }: ProductCardProps) {
       {/* 4:3 Studio Visual Surface */}
       <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
         <ProductVisual
-          src={product.images[0]}
+          src={product.images?.[0] || ''}
           alt={product.name}
           className="transition-transform duration-300 group-hover:scale-[1.03]"
         />
@@ -97,7 +97,7 @@ export function ProductCard({ product }: ProductCardProps) {
           <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1 font-semibold text-slate-900 font-mono">
               <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-500" />
-              {product.rating.toFixed(1)}
+              {(product.rating ?? 0).toFixed(1)}
             </span>
             <span aria-hidden="true">·</span>
             <span className="text-slate-500 font-mono">{product.reviewCount} reviews</span>
