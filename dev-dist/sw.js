@@ -82,7 +82,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.h3dgf2l24fo"
+    "revision": "0.6bdogclflno"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -96,14 +96,27 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     url,
     request
   }) => request.method === "GET" && /^\/api\/catalog\/(meta|products|search-suggestions)/.test(url.pathname), new workbox.NetworkFirst({
-    "cacheName": "clickkart-catalog-api",
+    "cacheName": "clickkart-catalog-api-v2",
     "networkTimeoutSeconds": 4,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 80,
       maxAgeSeconds: 86400
     }), new workbox.CacheableResponsePlugin({
       statuses: [200]
-    })]
+    }), {
+      cacheWillUpdate: async ({
+        response
+      }) => {
+        if (!response || response.status !== 200) return null;
+        return (response.headers.get("content-type") || "").toLowerCase().includes("json") ? response : null;
+      },
+      cachedResponseWillBeUsed: async ({
+        cachedResponse
+      }) => {
+        if (!cachedResponse) return null;
+        return (cachedResponse.headers.get("content-type") || "").toLowerCase().includes("json") ? cachedResponse : null;
+      }
+    }]
   }), 'GET');
   workbox.registerRoute(({
     url,
