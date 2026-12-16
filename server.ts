@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachOptionalUser } from './server/auth.ts';
@@ -15,6 +16,7 @@ import { seedDatabaseIfEmpty } from './server/seed.ts';
 export interface CreateAppOptions {
   serveFrontend?: boolean;
   skipDbInit?: boolean;
+  httpServer?: http.Server;
 }
 
 export async function createApp(options: CreateAppOptions = {}) {
@@ -53,8 +55,13 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     if (!isProd) {
       const { createServer: createViteServer } = await import('vite');
+      const hmrDisabled = process.env.DISABLE_HMR === 'true' || !options.httpServer;
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: hmrDisabled ? false : true,
+          ws: hmrDisabled ? undefined : { server: options.httpServer },
+        },
         appType: 'spa',
       });
       app.use(vite.middlewares);
@@ -95,9 +102,12 @@ export async function createApp(options: CreateAppOptions = {}) {
 }
 
 async function startServer() {
-  const app = await createApp();
+  const httpServer = http.createServer();
+  const app = await createApp({ httpServer });
+  httpServer.on('request', app);
+
   const PORT = Number(process.env.PORT) || 3000;
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ClickKart server running on port ${PORT}`);
   });
 
@@ -107,8 +117,8 @@ async function startServer() {
       process.exit(0);
     }, 1500);
     forceTimer.unref();
-    server.closeAllConnections?.();
-    server.close(async () => {
+    httpServer.closeAllConnections?.();
+    httpServer.close(async () => {
       clearTimeout(forceTimer);
       await closeDb();
       process.exit(0);
