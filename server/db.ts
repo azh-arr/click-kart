@@ -1,245 +1,301 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+const { Pool, types } = pg;
+
+// Parse PostgreSQL BIGINT (OID 20) and NUMERIC (OID 1700) as JavaScript numbers
+// so COUNT(*), SUM(...), and epoch millisecond timestamps match JSON API contracts.
+types.setTypeParser(20, (val: string) => Number(val));
+types.setTypeParser(1700, (val: string) => Number(val));
+
+export interface DbQueryResult<T = Record<string, any>> {
+  rows: T[];
+  rowCount: number | null;
 }
 
-const dbPath = path.join(dataDir, 'clickkart.db');
-export const db = new DatabaseSync(dbPath);
+export interface DbConnection {
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<DbQueryResult<T>>;
+  execRaw?(sql: string): Promise<void>;
+  release(): void | Promise<void>;
+}
 
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA journal_mode = WAL;');
+export interface DbExecutor {
+  connect(): Promise<DbConnection>;
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<DbQueryResult<T>>;
+  execRaw?(sql: string): Promise<void>;
+  end(): Promise<void>;
+}
 
-export function initSchema(): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS system_meta (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
+export interface QueryRunner {
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>;
+  queryOne<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T | null>;
+  execute(sql: string, params?: unknown[]): Promise<{ rowCount: number }>;
+  execRaw(sql: string): Promise<void>;
+}
 
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT,
-      role TEXT NOT NULL DEFAULT 'customer',
-      email_verified INTEGER NOT NULL DEFAULT 0,
-      verification_token TEXT,
-      reset_token TEXT,
-      reset_expires INTEGER,
-      auth_provider TEXT NOT NULL DEFAULT 'email',
-      phone TEXT,
-      created_at INTEGER NOT NULL
-    );
+let poolInstance: DbExecutor | null = null;
+let devPgliteExecutor: DbExecutor | null = null;
+let devPgliteInitPromise: Promise<DbExecutor> | null = null;
+let customExecutor: DbExecutor | null = null;
 
-    CREATE TABLE IF NOT EXISTS sellers (
-      id TEXT PRIMARY KEY,
-      user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      store_name TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      gstin TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending',
-      commission_rate REAL NOT NULL DEFAULT 10.0,
-      rating REAL NOT NULL DEFAULT 4.6,
-      total_sales REAL NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
+function resolveSslConfig(databaseUrl: string): boolean | { rejectUnauthorized: boolean } {
+  const sslEnv = process.env.DATABASE_SSL?.trim().toLowerCase();
+  if (sslEnv === 'false' || sslEnv === '0' || sslEnv === 'disable') {
+    return false;
+  }
 
-    CREATE TABLE IF NOT EXISTS categories (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL,
-      description TEXT NOT NULL,
-      subcategories_json TEXT NOT NULL,
-      attributes_json TEXT NOT NULL,
-      sort_order INTEGER NOT NULL DEFAULT 0
-    );
+  const rejectUnauthorized =
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() === 'true';
 
-    CREATE TABLE IF NOT EXISTS brands (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL,
-      tagline TEXT NOT NULL DEFAULT '',
-      featured INTEGER NOT NULL DEFAULT 0
-    );
+  if (sslEnv === 'true' || sslEnv === '1' || sslEnv === 'require') {
+    return { rejectUnauthorized };
+  }
 
-    CREATE TABLE IF NOT EXISTS banners (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      subtitle TEXT NOT NULL,
-      cta_text TEXT NOT NULL,
-      target_category TEXT NOT NULL DEFAULT '',
-      image_url TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      sort_order INTEGER NOT NULL DEFAULT 0
-    );
+  try {
+    const parsed = new URL(databaseUrl);
+    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    if (sslMode === 'disable') {
+      return false;
+    }
+    if (
+      sslMode === 'require' ||
+      sslMode === 'verify-ca' ||
+      sslMode === 'verify-full' ||
+      sslMode === 'no-verify'
+    ) {
+      return { rejectUnauthorized };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    if (!isLocalHost || process.env.NODE_ENV === 'production') {
+      return { rejectUnauthorized };
+    }
+  } catch {
+    if (process.env.NODE_ENV === 'production') {
+      return { rejectUnauthorized };
+    }
+  }
 
-    CREATE TABLE IF NOT EXISTS products (
-      id TEXT PRIMARY KEY,
-      seller_id TEXT NOT NULL REFERENCES sellers(id) ON DELETE CASCADE,
-      category_id TEXT NOT NULL REFERENCES categories(id),
-      subcategory TEXT NOT NULL,
-      brand_id TEXT NOT NULL REFERENCES brands(id),
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL,
-      description TEXT NOT NULL,
-      original_price REAL NOT NULL,
-      discounted_price REAL NOT NULL,
-      discount_percent INTEGER NOT NULL,
-      stock INTEGER NOT NULL DEFAULT 0,
-      rating REAL NOT NULL DEFAULT 4.4,
-      review_count INTEGER NOT NULL DEFAULT 0,
-      images_json TEXT NOT NULL,
-      specs_json TEXT NOT NULL,
-      colors_json TEXT NOT NULL,
-      sizes_json TEXT NOT NULL,
-      delivery_info TEXT NOT NULL,
-      return_policy TEXT NOT NULL,
-      tags_json TEXT NOT NULL,
-      is_deal INTEGER NOT NULL DEFAULT 0,
-      is_trending INTEGER NOT NULL DEFAULT 0,
-      is_new INTEGER NOT NULL DEFAULT 0,
-      is_demo INTEGER NOT NULL DEFAULT 0,
-      sales_count INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active',
-      created_at INTEGER NOT NULL
-    );
+  return false;
+}
 
-    CREATE TABLE IF NOT EXISTS addresses (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      full_name TEXT NOT NULL,
-      phone TEXT NOT NULL,
-      line1 TEXT NOT NULL,
-      line2 TEXT NOT NULL DEFAULT '',
-      city TEXT NOT NULL,
-      state TEXT NOT NULL,
-      postal_code TEXT NOT NULL,
-      label TEXT NOT NULL DEFAULT 'Home',
-      is_default INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
+function normalizeRowValues(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[k] = typeof v === 'bigint' ? Number(v) : v;
+  }
+  return out;
+}
 
-    CREATE TABLE IF NOT EXISTS cart_items (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-      quantity INTEGER NOT NULL DEFAULT 1,
-      selected_color TEXT NOT NULL DEFAULT '',
-      selected_size TEXT NOT NULL DEFAULT '',
-      updated_at INTEGER NOT NULL
-    );
+async function createLocalDevPostgresExecutor(): Promise<DbExecutor> {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const pgDataDir = path.resolve(process.cwd(), 'data', 'pgdata');
+  fs.mkdirSync(path.dirname(pgDataDir), { recursive: true });
 
-    CREATE TABLE IF NOT EXISTS wishlist_items (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-      created_at INTEGER NOT NULL,
-      UNIQUE(user_id, product_id)
-    );
+  const pgInstance = new PGlite(pgDataDir);
+  let lockPromise = Promise.resolve();
 
-    CREATE TABLE IF NOT EXISTS coupons (
-      id TEXT PRIMARY KEY,
-      code TEXT UNIQUE NOT NULL,
-      discount_type TEXT NOT NULL,
-      discount_value REAL NOT NULL,
-      min_order REAL NOT NULL DEFAULT 0,
-      max_discount REAL,
-      active INTEGER NOT NULL DEFAULT 1,
-      expires_at INTEGER
-    );
+  const runQuery = async <T = Record<string, any>>(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<DbQueryResult<T>> => {
+    const res = await pgInstance.query<Record<string, unknown>>(sql, params);
+    return {
+      rows: res.rows.map((r) => normalizeRowValues(r) as T),
+      rowCount: res.affectedRows ?? res.rows.length,
+    };
+  };
 
-    CREATE TABLE IF NOT EXISTS orders (
-      id TEXT PRIMARY KEY,
-      order_number TEXT UNIQUE NOT NULL,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      address_json TEXT NOT NULL,
-      delivery_option TEXT NOT NULL,
-      delivery_charge REAL NOT NULL,
-      subtotal REAL NOT NULL,
-      discount_amount REAL NOT NULL,
-      coupon_code TEXT,
-      total_amount REAL NOT NULL,
-      payment_method TEXT NOT NULL,
-      payment_status TEXT NOT NULL,
-      status TEXT NOT NULL,
-      tracking_history_json TEXT NOT NULL,
-      cancellation_reason TEXT,
-      return_reason TEXT,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
+  console.warn(
+    'DATABASE_URL is not set; using local embedded PostgreSQL (data/pgdata) for development.'
+  );
 
-    CREATE TABLE IF NOT EXISTS order_items (
-      id TEXT PRIMARY KEY,
-      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      product_id TEXT NOT NULL REFERENCES products(id),
-      seller_id TEXT NOT NULL REFERENCES sellers(id),
-      product_name TEXT NOT NULL,
-      product_image TEXT NOT NULL,
-      selected_color TEXT NOT NULL DEFAULT '',
-      selected_size TEXT NOT NULL DEFAULT '',
-      quantity INTEGER NOT NULL,
-      unit_price REAL NOT NULL,
-      commission_amount REAL NOT NULL
-    );
+  return {
+    async connect(): Promise<DbConnection> {
+      let releaseLock!: () => void;
+      const prev = lockPromise;
+      lockPromise = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      await prev;
 
-    CREATE TABLE IF NOT EXISTS payments (
-      id TEXT PRIMARY KEY,
-      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      gateway TEXT NOT NULL,
-      gateway_order_id TEXT,
-      gateway_payment_id TEXT,
-      gateway_signature TEXT,
-      amount REAL NOT NULL,
-      currency TEXT NOT NULL DEFAULT 'INR',
-      method TEXT NOT NULL,
-      status TEXT NOT NULL,
-      is_test_mode INTEGER NOT NULL DEFAULT 1,
-      created_at INTEGER NOT NULL
-    );
+      return {
+        query: runQuery,
+        async execRaw(sql: string) {
+          await pgInstance.exec(sql);
+        },
+        release() {
+          releaseLock();
+        },
+      };
+    },
+    query: runQuery,
+    async execRaw(sql: string) {
+      await pgInstance.exec(sql);
+    },
+    async end() {
+      await pgInstance.close();
+    },
+  };
+}
 
-    CREATE TABLE IF NOT EXISTS reviews (
-      id TEXT PRIMARY KEY,
-      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      user_name TEXT NOT NULL,
-      rating INTEGER NOT NULL,
-      title TEXT NOT NULL,
-      comment TEXT NOT NULL,
-      verified_purchase INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'approved',
-      created_at INTEGER NOT NULL
-    );
+export function setCustomDbExecutor(executor: DbExecutor | null): void {
+  customExecutor = executor;
+}
 
-    CREATE TABLE IF NOT EXISTS notifications (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      message TEXT NOT NULL,
-      type TEXT NOT NULL,
-      is_read INTEGER NOT NULL DEFAULT 0,
-      link TEXT,
-      created_at INTEGER NOT NULL
-    );
+export async function getExecutor(): Promise<DbExecutor> {
+  if (customExecutor) {
+    return customExecutor;
+  }
+  if (poolInstance) {
+    return poolInstance;
+  }
 
-    CREATE TABLE IF NOT EXISTS search_history (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      query TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (!connectionString) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'DATABASE_URL environment variable is not set. Configure a PostgreSQL connection string before starting the production server.'
+      );
+    }
+    if (!devPgliteExecutor) {
+      if (!devPgliteInitPromise) {
+        devPgliteInitPromise = createLocalDevPostgresExecutor()
+          .then((exec) => {
+            devPgliteExecutor = exec;
+            return exec;
+          })
+          .finally(() => {
+            devPgliteInitPromise = null;
+          });
+      }
+      return await devPgliteInitPromise;
+    }
+    return devPgliteExecutor;
+  }
 
-    CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
-    CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand_id);
-    CREATE INDEX IF NOT EXISTS idx_products_seller ON products(seller_id);
-    CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
-    CREATE INDEX IF NOT EXISTS idx_order_items_seller ON order_items(seller_id);
-    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
-  `);
+  const pool = new Pool({
+    connectionString,
+    ssl: resolveSslConfig(connectionString),
+    max: Math.max(1, Number(process.env.PG_POOL_MAX) || 10),
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  });
+
+  pool.on('error', (err) => {
+    console.error('Unexpected PostgreSQL pool error:', err.message);
+  });
+
+  const exec: DbExecutor = {
+    connect: () => pool.connect() as unknown as Promise<DbConnection>,
+    query: <T = Record<string, any>>(sql: string, params?: unknown[]) =>
+      pool.query(sql, params) as unknown as Promise<DbQueryResult<T>>,
+    execRaw: async (sql) => {
+      await pool.query(sql);
+    },
+    end: () => pool.end(),
+  };
+  poolInstance = exec;
+  return exec;
+}
+
+export async function query<T = Record<string, any>>(
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  const exec = await getExecutor();
+  const result = await exec.query<T>(sql, params);
+  return result.rows;
+}
+
+export async function queryOne<T = Record<string, any>>(
+  sql: string,
+  params: unknown[] = []
+): Promise<T | null> {
+  const rows = await query<T>(sql, params);
+  return rows[0] ?? null;
+}
+
+export async function execute(
+  sql: string,
+  params: unknown[] = []
+): Promise<{ rowCount: number }> {
+  const exec = await getExecutor();
+  const result = await exec.query(sql, params);
+  return { rowCount: result.rowCount ?? 0 };
+}
+
+export async function withTransaction<T>(fn: (tx: QueryRunner) => Promise<T>): Promise<T> {
+  const exec = await getExecutor();
+  const conn = await exec.connect();
+  try {
+    await conn.query('BEGIN');
+    const tx: QueryRunner = {
+      async query<R = Record<string, any>>(sql: string, params: unknown[] = []): Promise<R[]> {
+        const res = await conn.query<R>(sql, params);
+        return res.rows;
+      },
+      async queryOne<R = Record<string, any>>(sql: string, params: unknown[] = []): Promise<R | null> {
+        const res = await conn.query<R>(sql, params);
+        return res.rows[0] ?? null;
+      },
+      async execute(sql: string, params: unknown[] = []): Promise<{ rowCount: number }> {
+        const res = await conn.query(sql, params);
+        return { rowCount: res.rowCount ?? 0 };
+      },
+      async execRaw(sql: string): Promise<void> {
+        if (conn.execRaw) {
+          await conn.execRaw(sql);
+        } else {
+          await conn.query(sql);
+        }
+      },
+    };
+
+    const result = await fn(tx);
+    await conn.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await conn.query('ROLLBACK');
+    } catch (rollbackErr) {
+      console.error(
+        'PostgreSQL rollback failed:',
+        rollbackErr instanceof Error ? rollbackErr.message : rollbackErr
+      );
+    }
+    throw err;
+  } finally {
+    await conn.release();
+  }
+}
+
+export async function checkDbConnection(): Promise<boolean> {
+  try {
+    await query('SELECT 1 AS ok');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function initSchema(): Promise<void> {
+  const { runMigrations } = await import('./migrate.ts');
+  await runMigrations();
+}
+
+export async function closeDb(): Promise<void> {
+  if (customExecutor) {
+    await customExecutor.end();
+    customExecutor = null;
+  }
+  if (devPgliteExecutor) {
+    await devPgliteExecutor.end();
+    devPgliteExecutor = null;
+  }
+  if (poolInstance) {
+    await poolInstance.end();
+    poolInstance = null;
+  }
 }

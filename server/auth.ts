@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { db } from './db.ts';
+import { queryOne } from './db.ts';
 
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -79,29 +79,47 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
-export function attachOptionalUser(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
-  const header = req.headers.authorization;
-  if (header && header.startsWith('Bearer ')) {
-    const token = header.slice(7).trim();
-    const payload = verifySessionToken(token);
-    if (payload) {
-      const row = db
-        .prepare('SELECT id, name, email, role, email_verified FROM users WHERE id = ?')
-        .get(payload.uid) as
-        | { id: string; name: string; email: string; role: 'customer' | 'seller' | 'admin'; email_verified: number }
-        | undefined;
-      if (row) {
-        req.authUser = {
-          id: row.id,
-          name: row.name,
-          email: row.email,
-          role: row.role,
-          emailVerified: row.email_verified === 1,
-        };
+export function asyncHandler(
+  fn: (req: AuthenticatedRequest, res: Response, next: NextFunction) => unknown | Promise<unknown>
+) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+export async function attachOptionalUser(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const header = req.headers.authorization;
+    if (header && header.startsWith('Bearer ')) {
+      const token = header.slice(7).trim();
+      const payload = verifySessionToken(token);
+      if (payload) {
+        const row = await queryOne<{
+          id: string;
+          name: string;
+          email: string;
+          role: 'customer' | 'seller' | 'admin';
+          email_verified: number;
+        }>('SELECT id, name, email, role, email_verified FROM users WHERE id = $1', [payload.uid]);
+        if (row) {
+          req.authUser = {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            role: row.role,
+            emailVerified: Number(row.email_verified) === 1,
+          };
+        }
       }
     }
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 }
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
