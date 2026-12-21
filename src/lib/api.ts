@@ -1,10 +1,24 @@
+const AUTH_TOKEN_KEY = 'clickkart_auth_token';
 let inMemoryToken: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
+  if (typeof window !== 'undefined') {
+    try {
+      if (token) window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+      else window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    } catch {}
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (inMemoryToken) return inMemoryToken;
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(AUTH_TOKEN_KEY);
+      if (saved) inMemoryToken = saved;
+    } catch {}
+  }
   return inMemoryToken;
 }
 
@@ -16,8 +30,9 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
   }
-  if (inMemoryToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  const activeToken = getAuthToken();
+  if (activeToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
   const res = await fetch(path, {
