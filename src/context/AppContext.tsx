@@ -239,11 +239,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshUser();
-    const onShow = () => { refreshUser(); };
-    window.addEventListener("pageshow", onShow);
-    return () => window.removeEventListener("pageshow", onShow);
-  }, [refreshUser]);
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        const res = await apiFetch<{ user: UserProfile }>('/api/auth/me');
+        if (active && res?.user) setUser(res.user);
+      } catch {
+        // ignore when signed out
+      }
+    };
+    restoreSession();
+    window.addEventListener('pageshow', restoreSession);
+    return () => {
+      active = false;
+      window.removeEventListener('pageshow', restoreSession);
+    };
+  }, []);
 
   const loginSuccess = useCallback(
     async (token: string, loggedUser: UserProfile) => {
