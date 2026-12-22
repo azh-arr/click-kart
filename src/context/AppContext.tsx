@@ -189,13 +189,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshMeta();
   }, [refreshMeta]);
 
-  useEffect(() => {
-    refreshUser();
-    const onShow = () => { refreshUser(); };
-    window.addEventListener("pageshow", onShow);
-    return () => window.removeEventListener("pageshow", onShow);
-  }, [refreshUser]);
-
   const refreshCart = useCallback(async () => {
     if (!user) return;
     try {
@@ -244,6 +237,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    refreshUser();
+    const onShow = () => { refreshUser(); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [refreshUser]);
 
   const loginSuccess = useCallback(
     async (token: string, loggedUser: UserProfile) => {
