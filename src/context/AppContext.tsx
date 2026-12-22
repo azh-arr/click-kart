@@ -189,6 +189,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshMeta();
   }, [refreshMeta]);
 
+  useEffect(() => {
+    refreshUser();
+    const onShow = () => { refreshUser(); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [refreshUser]);
+
   const refreshCart = useCallback(async () => {
     if (!user) return;
     try {
