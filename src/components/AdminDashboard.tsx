@@ -358,53 +358,43 @@ export function AdminDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.orders.map((o) => {
-                  const isOpen = expandedOrderId === o.id;
-                  return (
-                    <React.Fragment key={o.id}>
-                      <tr>
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-900">
-                          <button type="button" onClick={() => setExpandedOrderId(isOpen ? null : o.id)} className="underline decoration-slate-300 hover:text-teal-700">{o.orderNumber}</button>
-                        </td>
-                        <td className="py-3 px-4">{o.customerName || o.address?.fullName || '—'}</td>
-                        <td className="py-3 px-4 text-right font-mono font-bold">{formatINR(o.totalAmount)}</td>
-                        <td className="py-3 px-4">{o.paymentMethod} · {o.paymentStatus}</td>
-                        <td className="py-3 px-4 text-slate-500">{o.returnReason || o.cancellationReason || '—'}</td>
-                        <td className="py-3 px-4">
-                          <select value={o.status} onChange={(e) => handleOrderStatus(o.id, e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white text-xs">
-                            {['Order Placed','Confirmed','Processing','Packed','Shipped','Out for Delivery','Delivered','Cancelled','Returned','Refunded'].map((st) => <option key={st} value={st}>{st}</option>)}
-                          </select>
-                        </td>
-                      </tr>
-                      {isOpen && (
-                        <tr className="bg-slate-50/70">
-                          <td colSpan={6} className="p-4 space-y-3">
-                            <div className="flex flex-wrap gap-6 text-slate-700">
-                              <div><span className="font-semibold">Customer:</span> {o.customerName || o.address?.fullName || '—'} ({o.customerEmail || 'no email'})</div>
-                              <div><span className="font-semibold">Address:</span> {[o.address?.line1, o.address?.city, o.address?.state, o.address?.postalCode].filter(Boolean).join(', ') || '—'}</div>
-                              <div><span className="font-semibold">Subtotal:</span> {formatINR(o.subtotal)} · <span className="font-semibold">Delivery:</span> {formatINR(o.deliveryCharge)} · <span className="font-semibold">Discount:</span> -{formatINR(o.discountAmount)}</div>
-                            </div>
-                            <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
-                              {(o.items || []).map((item) => (
-                                <div key={item.id} className="px-3 py-2 flex items-center justify-between gap-4">
-                                  <div>
-                                    <div className="font-medium text-slate-900">{item.productName}</div>
-                                    <div className="text-slate-500">{[item.selectedColor, item.selectedSize].filter(Boolean).join(' · ')}</div>
-                                  </div>
-                                  <div className="text-right font-mono">
-                                    <div>{item.quantity} × {formatINR(item.unitPrice)}</div>
-                                    <div className="font-semibold text-slate-900">{formatINR(item.quantity * item.unitPrice)}</div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-                {data.orders.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-slate-500">No orders yet.</td></tr>}
+                {data.products.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-3 px-4 font-semibold text-slate-900">{p.name}</td>
+                    <td className="py-3 px-4 text-slate-600">{p.sellerName}</td>
+                    <td className="py-3 px-4 text-right font-mono">{formatINR(p.discountedPrice)}</td>
+                    <td className="py-3 px-4 text-right font-mono">
+                      <input
+                        type="number"
+                        defaultValue={p.stock}
+                        onBlur={async (e) => {
+                          const v = Number(e.target.value);
+                          if (v !== p.stock) {
+                            await apiFetch(`/api/admin/products/${p.id}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ stock: v }),
+                            });
+                            await loadAdmin();
+                          }
+                        }}
+                        className="w-16 h-7 px-2 text-right rounded border border-slate-300 font-mono"
+                      />
+                    </td>
+                    <td className="py-3 px-4 capitalize">{p.status}</td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        onClick={async () => {
+                          await apiFetch(`/api/admin/products/${p.id}`, { method: 'DELETE' });
+                          await loadAdmin();
+                          showToast('Product deactivated', 'info');
+                        }}
+                        className="p-1 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -472,42 +462,143 @@ export function AdminDashboard() {
                 <th className="py-3 px-4">Update Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.orders.map((o) => (
-                <tr key={o.id}>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-900">{o.orderNumber}</td>
-                  <td className="py-3 px-4">{o.customerName}</td>
-                  <td className="py-3 px-4 text-right font-mono font-bold">{formatINR(o.totalAmount)}</td>
-                  <td className="py-3 px-4">{o.paymentMethod} · {o.paymentStatus}</td>
-                  <td className="py-3 px-4 text-slate-500">{o.returnReason || o.cancellationReason || '—'}</td>
-                  <td className="py-3 px-4">
-                    <select
-                      value={o.status}
-                      onChange={(e) => handleOrderStatus(o.id, e.target.value)}
-                      className="h-8 px-2 rounded border border-slate-300 bg-white text-xs"
-                    >
-                      {[
-                        'Order Placed',
-                        'Confirmed',
-                        'Processing',
-                        'Packed',
-                        'Shipped',
-                        'Out for Delivery',
-                        'Delivered',
-                        'Cancelled',
-                        'Returned',
-                        'Refunded',
-                      ].map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
+            
+<tbody className="divide-y divide-slate-100">
+  {data.orders.map((o) => {
+    const isOpen = expandedOrderId === o.id;
+
+    return (
+      <React.Fragment key={o.id}>
+        <tr>
+          <td className="py-3 px-4 font-mono font-semibold text-slate-900">
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() =>
+                setExpandedOrderId(isOpen ? null : o.id)
+              }
+              className="underline decoration-slate-300 hover:text-teal-700 cursor-pointer"
+            >
+              {o.orderNumber}
+            </button>
+          </td>
+
+          <td className="py-3 px-4">
+            {o.customerName || o.address?.fullName || '—'}
+          </td>
+
+          <td className="py-3 px-4 text-right font-mono font-bold">
+            {formatINR(o.totalAmount)}
+          </td>
+
+          <td className="py-3 px-4">
+            {o.paymentMethod} · {o.paymentStatus}
+          </td>
+
+          <td className="py-3 px-4 text-slate-500">
+            {o.returnReason || o.cancellationReason || '—'}
+          </td>
+
+          <td className="py-3 px-4">
+            <select
+              value={o.status}
+              onChange={(e) =>
+                handleOrderStatus(o.id, e.target.value)
+              }
+              className="h-8 px-2 rounded border border-slate-300 bg-white text-xs"
+            >
+              {[
+                'Order Placed',
+                'Confirmed',
+                'Processing',
+                'Packed',
+                'Shipped',
+                'Out for Delivery',
+                'Delivered',
+                'Cancelled',
+                'Returned',
+                'Refunded'
+              ].map((st) => (
+                <option key={st} value={st}>{st}</option>
               ))}
-              {data.orders.length === 0 && (
-                <tr><td colSpan={6} className="py-8 text-center text-slate-500">No orders yet.</td></tr>
-              )}
-            </tbody>
+            </select>
+          </td>
+        </tr>
+
+        {isOpen && (
+          <tr className="bg-slate-50">
+            <td colSpan={6} className="p-4">
+              <div className="space-y-3">
+                <div>
+                  <strong>Customer:</strong>{' '}
+                  {o.customerName || o.address?.fullName || '—'}
+                  {' · '}
+                  {o.customerEmail || 'No email'}
+                </div>
+
+                <div>
+                  <strong>Address:</strong>{' '}
+                  {[
+                    o.address?.line1,
+                    o.address?.city,
+                    o.address?.state,
+                    o.address?.postalCode
+                  ].filter(Boolean).join(', ') || '—'}
+                </div>
+
+                <div>
+                  <strong>Subtotal:</strong> {formatINR(o.subtotal)}
+                  {' · '}
+                  <strong>Delivery:</strong> {formatINR(o.deliveryCharge)}
+                  {' · '}
+                  <strong>Discount:</strong> -{formatINR(o.discountAmount)}
+                </div>
+
+                <div className="border rounded-lg bg-white divide-y">
+                  {(o.items || []).map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3 flex justify-between gap-4"
+                    >
+                      <div>
+                        <div className="font-semibold">
+                          {item.productName}
+                        </div>
+                        <div className="text-slate-500">
+                          {[item.selectedColor, item.selectedSize]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div>
+                          {item.quantity} × {formatINR(item.unitPrice)}
+                        </div>
+                        <strong>
+                          {formatINR(item.quantity * item.unitPrice)}
+                        </strong>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  })}
+
+  {data.orders.length === 0 && (
+    <tr>
+      <td colSpan={6} className="py-8 text-center text-slate-500">
+        No orders yet.
+      </td>
+    </tr>
+  )}
+</tbody>
+
           </table>
         </div>
       )}
