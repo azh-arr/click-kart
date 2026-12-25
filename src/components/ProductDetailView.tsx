@@ -58,7 +58,14 @@ export function ProductDetailView() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
-    if (!selectedProductId) return;
+    if (!selectedProductId) {
+      setProduct(null);
+      setReviews([]);
+      setRelated([]);
+      setFetchError('Product link is missing or invalid.');
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setFetchError(null);
@@ -67,7 +74,7 @@ export function ProductDetailView() {
     setQty(1);
 
     apiFetch<{ product: Product; reviews: Review[]; related: Product[] }>(
-      `/api/catalog/products/${selectedProductId}`
+      `/api/catalog/products/${encodeURIComponent(selectedProductId)}`
     )
       .then((res) => {
         if (!active) return;
@@ -169,7 +176,7 @@ export function ProductDetailView() {
         <h1 className="font-display font-bold text-2xl">Product unavailable</h1>
         {fetchError && <p className="text-sm text-slate-600">{fetchError}</p>}
         <div className="flex items-center justify-center gap-3">
-          {fetchError && (
+          {fetchError && selectedProductId && (
             <button
               type="button"
               onClick={() => setReloadTick((t) => t + 1)}

@@ -1,5 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiFetch, setAuthToken } from '../lib/api';
+import {
+  buildHistoryState,
+  defaultFilters,
+  formatRouteUrl,
+  getCurrentRelativeUrl,
+  isClickKartHistoryState,
+  parseRouteFromUrl,
+  type AppView,
+  type CatalogFilters,
+} from '../lib/routing';
 import type {
   Address,
   AppNotification,
@@ -13,47 +23,8 @@ import type {
   WishlistItem,
 } from '../types';
 
-export type AppView =
-  | 'home'
-  | 'catalog'
-  | 'product'
-  | 'cart'
-  | 'wishlist'
-  | 'checkout'
-  | 'orders'
-  | 'account'
-  | 'seller'
-  | 'admin';
-
-export interface CatalogFilters {
-  q: string;
-  category: string;
-  subcategory: string;
-  brand: string;
-  minPrice: string;
-  maxPrice: string;
-  minRating: string;
-  minDiscount: string;
-  sort: string;
-  deal: boolean;
-  trending: boolean;
-  isNew: boolean;
-}
-
-export const defaultFilters: CatalogFilters = {
-  q: '',
-  category: 'all',
-  subcategory: 'all',
-  brand: 'all',
-  minPrice: '',
-  maxPrice: '',
-  minRating: '',
-  minDiscount: '',
-  sort: 'popular',
-  deal: false,
-  trending: false,
-  isNew: false,
-};
+export { defaultFilters };
+export type { AppView, CatalogFilters };
 
 interface AuthStatusMeta {
   adminClaimed: boolean;
@@ -72,10 +43,17 @@ interface ToastMessage {
 
 interface AppContextValue {
   view: AppView;
-  navigate: (view: AppView, opts?: { productId?: string; filters?: Partial<CatalogFilters> }) => void;
+  navigate: (
+    view: AppView,
+    opts?: { productId?: string; filters?: Partial<CatalogFilters>; replace?: boolean }
+  ) => void;
   selectedProductId: string | null;
   filters: CatalogFilters;
   setFilters: React.Dispatch<React.SetStateAction<CatalogFilters>>;
+  setCatalogFilters: (
+    updater: React.SetStateAction<CatalogFilters>,
+    opts?: { replace?: boolean }
+  ) => void;
   user: UserProfile | null;
   authMeta: AuthStatusMeta | null;
   authModalOpen: boolean;
@@ -122,10 +100,31 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function getInitialRoute() {
+  if (typeof window === 'undefined') {
+    return parseRouteFromUrl('/', '');
+  }
+  return parseRouteFromUrl(window.location.pathname, window.location.search);
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [view, setView] = useState<AppView>('home');
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<CatalogFilters>(defaultFilters);
+  const initialRouteRef = useRef<ReturnType<typeof parseRouteFromUrl> | null>(null);
+  if (!initialRouteRef.current) {
+    initialRouteRef.current = getInitialRoute();
+  }
+
+  const [view, setView] = useState<AppView>(() => initialRouteRef.current!.view);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(
+    () => initialRouteRef.current!.selectedProductId
+  );
+  const [filters, setFiltersState] = useState<CatalogFilters>(() => initialRouteRef.current!.filters);
+
+  const viewRef = useRef(view);
+  const selectedProductIdRef = useRef(selectedProductId);
+  const filtersRef = useRef(filters);
+  viewRef.current = view;
+  selectedProductIdRef.current = selectedProductId;
+  filtersRef.current = filters;
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authMeta, setAuthMeta] = useState<AuthStatusMeta | null>(null);
@@ -238,24 +237,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    const restoreSession = async () => {
-      try {
-        const res = await apiFetch<{ user: UserProfile }>('/api/auth/me');
-        if (active && res?.user) setUser(res.user);
-      } catch {
-        // ignore when signed out
-      }
-    };
-    restoreSession();
-    window.addEventListener('pageshow', restoreSession);
-    return () => {
-      active = false;
-      window.removeEventListener('pageshow', restoreSession);
-    };
-  }, []);
-
   const loginSuccess = useCallback(
     async (token: string, loggedUser: UserProfile) => {
       setAuthToken(token);
@@ -296,6 +277,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [cart, showToast]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const initial = initialRouteRef.current || parseRouteFromUrl(window.location.pathname, window.location.search);
+    const currentUrl = getCurrentRelativeUrl();
+    const initialState = buildHistoryState(initial.view, initial.selectedProductId, initial.filters);
+
+    if (initial.needsReplace || currentUrl !== initial.canonicalUrl) {
+      window.history.replaceState(initialState, '', initial.canonicalUrl);
+    } else if (!isClickKartHistoryState(window.history.state)) {
+      window.history.replaceState(initialState, '', currentUrl);
+    }
+
+    const handlePopState = () => {
+      const parsed = parseRouteFromUrl(window.location.pathname, window.location.search);
+      viewRef.current = parsed.view;
+      selectedProductIdRef.current = parsed.selectedProductId;
+      filtersRef.current = parsed.filters;
+
+      setAuthModalOpen(false);
+      setCompareModalOpen(false);
+      setView(parsed.view);
+      setSelectedProductId(parsed.selectedProductId);
+      setFiltersState(parsed.filters);
+
+      if (parsed.needsReplace || getCurrentRelativeUrl() !== parsed.canonicalUrl) {
+        window.history.replaceState(
+          buildHistoryState(parsed.view, parsed.selectedProductId, parsed.filters),
+          '',
+          parsed.canonicalUrl
+        );
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const logout = useCallback(() => {
     setAuthToken(null);
     setUser(null);
@@ -304,20 +323,97 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAddresses([]);
     setNotifications([]);
     setBuyNowItem(null);
+    setAuthModalOpen(false);
+    setCompareModalOpen(false);
+
+    const nextFilters = { ...defaultFilters };
+    viewRef.current = 'home';
+    selectedProductIdRef.current = null;
+    filtersRef.current = nextFilters;
+    setSelectedProductId(null);
+    setFiltersState(nextFilters);
     setView('home');
+
+    if (typeof window !== 'undefined' && getCurrentRelativeUrl() !== '/') {
+      window.history.replaceState(buildHistoryState('home', null, nextFilters), '', '/');
+    }
     showToast('Signed out cleanly', 'info');
   }, [showToast]);
 
   const navigate = useCallback(
-    (nextView: AppView, opts?: { productId?: string; filters?: Partial<CatalogFilters> }) => {
-      if (opts?.productId) setSelectedProductId(opts.productId);
+    (
+      nextView: AppView,
+      opts?: { productId?: string; filters?: Partial<CatalogFilters>; replace?: boolean }
+    ) => {
+      const nextProductId =
+        nextView === 'product'
+          ? (opts?.productId !== undefined ? opts.productId : selectedProductIdRef.current) || null
+          : null;
+      const nextFilters = opts?.filters
+        ? { ...defaultFilters, ...opts.filters }
+        : filtersRef.current;
+
+      const nextUrl = formatRouteUrl(nextView, {
+        productId: nextProductId,
+        filters: nextFilters,
+      });
+
+      viewRef.current = nextView;
+      selectedProductIdRef.current = nextProductId;
+      filtersRef.current = nextFilters;
+
+      setAuthModalOpen(false);
+      setCompareModalOpen(false);
+      setSelectedProductId(nextProductId);
       if (opts?.filters) {
-        setFilters({ ...defaultFilters, ...opts.filters });
+        setFiltersState(nextFilters);
       }
       setView(nextView);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (typeof window !== 'undefined') {
+        const currentUrl = getCurrentRelativeUrl();
+        const nextState = buildHistoryState(nextView, nextProductId, nextFilters);
+        if (opts?.replace) {
+          window.history.replaceState(nextState, '', nextUrl);
+        } else if (nextUrl !== currentUrl) {
+          window.history.pushState(nextState, '', nextUrl);
+        }
+        if (!opts?.replace) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
     },
     []
+  );
+
+  const setCatalogFilters = useCallback(
+    (updater: React.SetStateAction<CatalogFilters>, opts?: { replace?: boolean }) => {
+      const prev = filtersRef.current;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      filtersRef.current = next;
+      setFiltersState(next);
+
+      if (typeof window !== 'undefined' && viewRef.current === 'catalog') {
+        const nextUrl = formatRouteUrl('catalog', { filters: next });
+        const currentUrl = getCurrentRelativeUrl();
+        if (nextUrl !== currentUrl) {
+          const nextState = buildHistoryState('catalog', null, next);
+          if (opts?.replace) {
+            window.history.replaceState(nextState, '', nextUrl);
+          } else {
+            window.history.pushState(nextState, '', nextUrl);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const setFilters: React.Dispatch<React.SetStateAction<CatalogFilters>> = useCallback(
+    (updater) => {
+      setCatalogFilters(updater, { replace: true });
+    },
+    [setCatalogFilters]
   );
 
   const openAuthModal = useCallback((tab: 'login' | 'register' | 'forgot' | 'admin' = 'login') => {
@@ -497,6 +593,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         selectedProductId,
         filters,
         setFilters,
+        setCatalogFilters,
         user,
         authMeta,
         authModalOpen,
